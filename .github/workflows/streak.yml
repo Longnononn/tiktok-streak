@@ -2,20 +2,9 @@ name: TikTok Daily Streak
 
 on:
   schedule:
-    # Schedule uses UTC time (UTC = local time - timezone offset).
-    # Note: GitHub Actions scheduled workflows share a best-effort queue and are
-    # often delayed 15 minutes to 1-4+ hours during peak load (especially at :00).
-    # Off-peak minutes (e.g. :15 or :17) are recommended; use the Local PC
-    # Task Scheduler if you require exact-minute execution.
-    # Examples:
-    #   Once a day at 08:15 WIB / UTC+7 (01:15 UTC):
-    #     - cron: '15 1 * * *'
-    #   Twice a day at 08:15 and 20:15 WIB / UTC+7 (01:15 and 13:15 UTC):
-    #     - cron: '15 1,13 * * *'
-    #   Mixed minutes (e.g. 08:17 and 20:35 WIB / UTC+7) use multiple - cron lines:
-    #     - cron: '17 1 * * *'
-    #     - cron: '35 13 * * *'
-    - cron: '0 1 * * *'
+    # 06:00 sáng giờ VN (UTC+7) = 23:00 UTC
+    # Nếu thấy GitHub hay bị trễ ở phút :00, bạn có thể đổi thành '50 22 * * *' (05:50) hoặc '15 23 * * *' (06:15)
+    - cron: '0 23 * * *'
   workflow_dispatch:
 
 jobs:
@@ -65,8 +54,6 @@ jobs:
           pip install -r requirements.txt
 
       - name: Prepare custom photo
-        # The GUI uploads a small image as a data URL secret; src.photo_prep
-        # writes it to a file and exports PHOTO_PATH (via GITHUB_ENV).
         env:
           PHOTO_DATA_URL: ${{ secrets.PHOTO_DATA_URL }}
           PHOTO_PATH: ${{ secrets.PHOTO_PATH }}
@@ -80,7 +67,6 @@ jobs:
           TIKTOK_COOKIES: ${{ secrets.TIKTOK_COOKIES }}
           MESSAGE: ${{ secrets.MESSAGE }}
           FRIENDS_LIST: ${{ secrets.FRIENDS_LIST }}
-          # Fall back to shipped defaults when the secret is unset (empty is falsy).
           STREAK_VIDEO_URL: ${{ secrets.STREAK_VIDEO_URL || 'https://www.tiktok.com/@yutta/video/7684838545659317524' }}
           SHARE_TIMES: ${{ secrets.SHARE_TIMES || '2' }}
           DISABLE_VIDEO: ${{ secrets.DISABLE_VIDEO }}
