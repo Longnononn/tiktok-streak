@@ -1,7 +1,13 @@
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 import logging, random, time
-from .browser import dump_debug_diagnostics, MESSAGES_URL, set_headful_guard_status
+from .browser import (
+    MESSAGES_FALLBACK_URL,
+    MESSAGES_URL,
+    _detect_inbox_blocker,
+    dump_debug_diagnostics,
+    set_headful_guard_status,
+)
 from .config import clean_handle
 from .exceptions import (
     DMBlockedError,
@@ -160,14 +166,8 @@ def check_rate_limits(browser) -> None:
 
 
 def _thread_list_present(browser) -> bool:
-    """True once the inbox conversation list has rendered at least one thread."""
-    try:
-        return bool(browser.execute_script(
-            "return !!document.querySelector('p[class*=\"PInfoNickname\"], "
-            "[data-e2e=\"dm-new-conversation-item\"]');"
-        ))
-    except Exception:
-        return False
+    """True once at least one visible conversation row is rendered."""
+    return len(_inspect_rows(browser)) > 0
 
 
 def _row_scan_priority(nickname: str, target: str) -> int:
@@ -274,16 +274,36 @@ def open_inbox_chat(browser, friend: str, stop_event=None) -> str:
         logger.info("@%s is already open and verified in chat header.", target)
         return target
 
-    # Wait for inbox list to stream in
+    # Wait for inbox list to stream in (only break when visible rows exist)
     deadline = time.time() + 15.0
     rows: list[dict] = []
     while time.time() < deadline:
         if _is_cancelled(stop_event):
             return ""
         rows = _inspect_rows(browser)
-        if rows or _thread_list_present(browser):
+        if rows:
             break
+        blocker = _detect_inbox_blocker(browser)
+        if blocker == "captcha":
+            dump_debug_diagnostics(browser, f"captcha_open_chat_{target}")
+            raise DMBlockedError(f"TikTok showed a CAPTCHA challenge in /messages for @{target}.")
+        if blocker == "login_modal" or "login" in str(getattr(browser, "current_url", "") or ""):
+            dump_debug_diagnostics(browser, f"login_open_chat_{target}")
+            raise DMBlockedError(f"TikTok session expired / login modal shown in /messages for @{target}.")
         _sleep_interruptible(0.5, stop_event)
+
+    # Fallback: retry /messages without scene=business if 0 rows rendered
+    if not rows and "scene=business" in str(getattr(browser, "current_url", "") or ""):
+        logger.warning("Inbox list empty with scene=business; retrying %s...", MESSAGES_FALLBACK_URL)
+        browser.get(MESSAGES_FALLBACK_URL)
+        _sleep_interruptible(random.uniform(3.0, 4.5), stop_event)
+        dismiss_modals(browser)
+        fb_deadline = time.time() + 10.0
+        while time.time() < fb_deadline and not _is_cancelled(stop_event):
+            rows = _inspect_rows(browser)
+            if rows:
+                break
+            _sleep_interruptible(0.5, stop_event)
 
     if _is_cancelled(stop_event):
         return ""
@@ -438,7 +458,7 @@ def open_inbox_chat(browser, friend: str, stop_event=None) -> str:
         # Scroll conversation container to load older read threads if available
         try:
             scrolled = browser.execute_script(
-                "var item = document.querySelector('[data-e2e=\"dm-new-conversation-item\"], [data-e2e=\"chat-item\"], div[class*=\"ConversationItem\"]');"
+                "var item = document.querySelector('[data-e2e=\"dm-new-conversation-item\"], [data-e2e=\"chat-item\"], div[class*=\"ConversationItem\"], div[class*=\"ChatItem\"]');"
                 "if (!item || !item.parentElement) return false;"
                 "var p = item.parentElement;"
                 "while (p && p !== document.body && p.scrollHeight <= p.clientHeight + 10) p = p.parentElement;"
@@ -540,3 +560,4 @@ def send_streak_message(browser, friend: str, message_text: str, stop_event=None
         logger.error("Failed sending streak message to @%s: %s", friend, e)
 
     return status
+
