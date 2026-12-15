@@ -472,6 +472,19 @@ def open_inbox_chat(browser, friend: str, stop_event=None) -> str:
         except Exception:
             break
 
+    debug_rows = _inspect_rows(browser)
+    logger.error("DEBUG URL: %s | TITLE: %s", getattr(browser, "current_url", ""), getattr(browser, "title", ""))
+    logger.error(
+        "DEBUG ROWS (%d): %s",
+        len(debug_rows),
+        [(r.get("handle"), r.get("nickname"), r.get("unread")) for r in debug_rows[:15]],
+    )
+    try:
+        snippet = browser.execute_script("return (document.body && document.body.innerText || '').slice(0, 400);")
+        logger.error("DEBUG PAGE TEXT: %r", snippet)
+    except Exception:
+        pass
+
     dump_debug_diagnostics(browser, f"open_chat_failed_{target}")
     raise DMBlockedError(
         f"Could not open verified chat for @{target} in /messages "
@@ -560,4 +573,3 @@ def send_streak_message(browser, friend: str, message_text: str, stop_event=None
         logger.error("Failed sending streak message to @%s: %s", friend, e)
 
     return status
-
