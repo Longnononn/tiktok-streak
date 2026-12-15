@@ -7,6 +7,7 @@ from .exceptions import InboxUnavailableError, SessionExpiredError
 logger = logging.getLogger("tiktok-streak")
 
 MESSAGES_URL = "https://www.tiktok.com/messages?allow_label=true&lang=en&scene=business"
+MESSAGES_FALLBACK_URL = "https://www.tiktok.com/messages?lang=en"
 
 _HTTPONLY_COOKIES = frozenset({
     "sessionid",
@@ -278,6 +279,31 @@ def parse_cookie_payload(raw: str) -> dict:
     }
 
 
+def _detect_inbox_blocker(browser) -> str | None:
+    """Detect login wall or CAPTCHA modal even when URL stays on /messages."""
+    try:
+        return browser.execute_script(
+            """
+            var captcha = document.querySelector(
+              '[id*="captcha" i], [class*="captcha" i], iframe[src*="captcha" i], [data-e2e*="captcha" i]'
+            );
+            if (captcha) {
+              var r = captcha.getBoundingClientRect();
+              if (r.width > 0 && r.height > 0) return 'captcha';
+            }
+            var bodyTxt = (document.body && document.body.innerText || '').toLowerCase();
+            if (bodyTxt.indexOf('log in to tiktok') >= 0 || bodyTxt.indexOf('sign up for tiktok') >= 0) {
+              if (!document.querySelector('[data-e2e="dm-new-conversation-item"], [data-e2e="chat-item"]')) {
+                return 'login_modal';
+              }
+            }
+            return null;
+            """
+        )
+    except Exception:
+        return None
+
+
 def authenticate_session(browser, session_id: str, account_name: str = "Account") -> None:
     if not session_id:
         raise SessionExpiredError(f"[{account_name}] session_id is empty.")
@@ -369,18 +395,35 @@ def authenticate_session(browser, session_id: str, account_name: str = "Account"
 
     logger.info("[%s] Verifying authentication at messages endpoint...", account_name)
     browser.get(MESSAGES_URL)
-    time.sleep(4)
 
-    if "login" in browser.current_url:
+    deadline = time.time() + 12.0
+    blocker = None
+    while time.time() < deadline:
+        cur_url = str(getattr(browser, "current_url", "") or "")
+        if "login" in cur_url or "business-suite" in cur_url:
+            break
+        blocker = _detect_inbox_blocker(browser)
+        if blocker:
+            break
+        has_inbox = browser.execute_script(
+            "return !!document.querySelector('[data-e2e=\"dm-new-conversation-list\"], "
+            "[data-e2e=\"dm-new-conversation-item\"], [data-e2e=\"chat-item\"], "
+            "div[class*=\"ConversationList\"], div[class*=\"ChatList\"]');"
+        )
+        if has_inbox:
+            break
+        time.sleep(0.5)
+
+    if "login" in browser.current_url or blocker == "login_modal":
         dump_debug_diagnostics(browser, f"session_expired_{account_name}")
         if not (cookies_to_inject.get("tt-target-idc") or cookies_to_inject.get("store-idc")):
             raise SessionExpiredError(
-                f"[{account_name}] Session invalid or expired (redirected to login page). "
+                f"[{account_name}] Session invalid or expired (login required). "
                 "Regional routing cookies (tt-target-idc / store-idc) are missing — a bare "
                 "sessionid works locally in your home region but fails on US GitHub Actions runners; "
                 "re-authenticate via Guided Login, Verify, or a full Cookie export."
             )
-        raise SessionExpiredError(f"[{account_name}] Session invalid or expired. Redirected to login page.")
+        raise SessionExpiredError(f"[{account_name}] Session invalid or expired. Login required.")
 
     # Some sessions are bounced from /messages to the Business Suite inbox,
     # which has a different DOM - every inbox selector then fails and the run
@@ -391,6 +434,12 @@ def authenticate_session(browser, session_id: str, account_name: str = "Account"
         raise InboxUnavailableError(
             f"[{account_name}] Web inbox unavailable: /messages redirected to "
             f"{browser.current_url}."
+        )
+
+    if blocker == "captcha":
+        dump_debug_diagnostics(browser, f"captcha_blocked_{account_name}")
+        raise InboxUnavailableError(
+            f"[{account_name}] TikTok triggered a CAPTCHA challenge at /messages on this runner."
         )
 
     logger.info("[%s] Session authenticated successfully.", account_name)
