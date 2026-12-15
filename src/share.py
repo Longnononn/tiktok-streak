@@ -873,23 +873,37 @@ def assert_active_chat_handle(browser, expected_friend: str) -> str:
     return actual
 
 
-# Inspect visible inbox rows in the left conversation list (without clicking).
-INSPECT_INBOX_ROWS_JS = r"""
-return (function () {
+_FIND_INBOX_ROWS_JS = r"""
   var rows = Array.prototype.slice.call(document.querySelectorAll('[data-e2e="dm-new-conversation-item"]'));
   if (!rows.length) rows = Array.prototype.slice.call(document.querySelectorAll('[data-e2e="chat-item"]'));
-  if (!rows.length) rows = Array.prototype.slice.call(document.querySelectorAll('div[class*="ConversationItem"]'));
+  if (!rows.length) rows = Array.prototype.slice.call(document.querySelectorAll('div[class*="ConversationItem"], div[class*="ChatItem"]'));
   if (!rows.length) {
-    var nicks = document.querySelectorAll('p[class*="PInfoNickname"]');
+    var listRoot = document.querySelector('[data-e2e="dm-new-conversation-list"], div[class*="ConversationList"], div[class*="ChatList"]');
+    if (listRoot) {
+      rows = Array.prototype.slice.call(listRoot.querySelectorAll('div[role="listitem"], li'));
+    }
+  }
+  if (!rows.length) {
+    var nicks = document.querySelectorAll('p[class*="PInfoNickname"], [data-e2e="dm-new-conversation-nickname"]');
     for (var ni = 0; ni < nicks.length; ni++) {
       var p = nicks[ni].closest('div[role="listitem"], li, div');
       if (p && rows.indexOf(p) < 0) rows.push(p);
     }
   }
+"""
+
+# Inspect visible inbox rows in the left conversation list (without clicking).
+INSPECT_INBOX_ROWS_JS = r"""
+return (function () {
+""" + _FIND_INBOX_ROWS_JS + r"""
   function isVisible(el) {
     if (!el) return false;
-    try { var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && el.offsetParent !== null; }
-    catch (e) { return false; }
+    try {
+      var st = window.getComputedStyle(el);
+      if (st && (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0')) return false;
+      var r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    } catch (e) { return false; }
   }
   function cleanH(raw) {
     if (!raw || typeof raw !== 'string') return null;
@@ -996,16 +1010,7 @@ return (function () {
 
 CLICK_INBOX_ROW_JS = r"""
 return (function (targetIdx) {
-  var rows = Array.prototype.slice.call(document.querySelectorAll('[data-e2e="dm-new-conversation-item"]'));
-  if (!rows.length) rows = Array.prototype.slice.call(document.querySelectorAll('[data-e2e="chat-item"]'));
-  if (!rows.length) rows = Array.prototype.slice.call(document.querySelectorAll('div[class*="ConversationItem"]'));
-  if (!rows.length) {
-    var nicks = document.querySelectorAll('p[class*="PInfoNickname"]');
-    for (var ni = 0; ni < nicks.length; ni++) {
-      var p = nicks[ni].closest('div[role="listitem"], li, div');
-      if (p && rows.indexOf(p) < 0) rows.push(p);
-    }
-  }
+""" + _FIND_INBOX_ROWS_JS + r"""
   var r = rows[targetIdx];
   if (!r) return false;
   window.__botAllowSidebarClick = true;
