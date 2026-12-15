@@ -165,6 +165,39 @@ def check_rate_limits(browser) -> None:
             continue
 
 
+def _clear_unread_filter(browser) -> bool:
+    """Turn off TikTok's 'Unread only' inbox filter if active."""
+    try:
+        clicked = browser.execute_script(
+            """
+            var bodyTxt = (document.body && document.body.innerText || '').toLowerCase();
+            if (bodyTxt.indexOf('unread only') < 0 && bodyTxt.indexOf('chưa đọc') < 0) {
+              return false;
+            }
+            var nodes = document.querySelectorAll('button, [role="button"], [role="checkbox"], [role="switch"], label, span, div');
+            for (var i = 0; i < nodes.length; i++) {
+              var el = nodes[i];
+              var txt = (el.innerText || '').trim().toLowerCase();
+              if (txt === 'unread only' || txt === 'chưa đọc') {
+                var r = el.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0 && r.top < 260) {
+                  var target = el.closest('button, [role="button"], label') || el;
+                  target.click();
+                  return true;
+                }
+              }
+            }
+            return false;
+            """
+        )
+        if clicked:
+            logger.info("Cleared 'Unread only' inbox filter.")
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _thread_list_present(browser) -> bool:
     """True once at least one visible conversation row is rendered."""
     return len(_inspect_rows(browser)) > 0
@@ -277,12 +310,17 @@ def open_inbox_chat(browser, friend: str, stop_event=None) -> str:
     # Wait for inbox list to stream in (only break when visible rows exist)
     deadline = time.time() + 15.0
     rows: list[dict] = []
+    cleared_filter = False
     while time.time() < deadline:
         if _is_cancelled(stop_event):
             return ""
         rows = _inspect_rows(browser)
         if rows:
             break
+        if not cleared_filter and _clear_unread_filter(browser):
+            cleared_filter = True
+            _sleep_interruptible(1.5, stop_event)
+            continue
         blocker = _detect_inbox_blocker(browser)
         if blocker == "captcha":
             dump_debug_diagnostics(browser, f"captcha_open_chat_{target}")
@@ -292,12 +330,13 @@ def open_inbox_chat(browser, friend: str, stop_event=None) -> str:
             raise DMBlockedError(f"TikTok session expired / login modal shown in /messages for @{target}.")
         _sleep_interruptible(0.5, stop_event)
 
-    # Fallback: retry /messages without scene=business if 0 rows rendered
-    if not rows and "scene=business" in str(getattr(browser, "current_url", "") or ""):
-        logger.warning("Inbox list empty with scene=business; retrying %s...", MESSAGES_FALLBACK_URL)
+    # Fallback: retry alternate /messages URL if 0 rows rendered
+    if not rows:
+        logger.warning("Inbox list empty; retrying %s...", MESSAGES_FALLBACK_URL)
         browser.get(MESSAGES_FALLBACK_URL)
         _sleep_interruptible(random.uniform(3.0, 4.5), stop_event)
         dismiss_modals(browser)
+        _clear_unread_filter(browser)
         fb_deadline = time.time() + 10.0
         while time.time() < fb_deadline and not _is_cancelled(stop_event):
             rows = _inspect_rows(browser)
