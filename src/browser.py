@@ -6,8 +6,8 @@ from .exceptions import InboxUnavailableError, SessionExpiredError
 
 logger = logging.getLogger("tiktok-streak")
 
-MESSAGES_URL = "https://www.tiktok.com/messages?allow_label=true&lang=en&scene=business"
-MESSAGES_FALLBACK_URL = "https://www.tiktok.com/messages?lang=en"
+MESSAGES_URL = "https://www.tiktok.com/messages?lang=en"
+MESSAGES_FALLBACK_URL = "https://www.tiktok.com/messages?allow_label=true&lang=en"
 
 _HTTPONLY_COOKIES = frozenset({
     "sessionid",
