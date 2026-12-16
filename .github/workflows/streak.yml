@@ -2,9 +2,8 @@ name: TikTok Daily Streak
 
 on:
   schedule:
-    # 06:00 sáng giờ VN (UTC+7) = 23:00 UTC
-    # Nếu thấy GitHub hay bị trễ ở phút :00, bạn có thể đổi thành '50 22 * * *' (05:50) hoặc '15 23 * * *' (06:15)
-    - cron: '0 23 * * *'
+    # 06:07 sáng giờ VN (UTC+7) = 23:07 UTC (tránh phút :00 hay bị kẹt hàng đợi GitHub)
+    - cron: '7 23 * * *'
   workflow_dispatch:
 
 jobs:
