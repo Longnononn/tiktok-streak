@@ -1,3 +1,5 @@
+from selenium.common.exceptions import ElementNotInteractableException
+from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 import logging, random, time
@@ -41,10 +43,11 @@ INBOX_SEARCH_CANDIDATES = [
 ]
 
 MESSAGE_INPUT_CANDIDATES = [
+    (By.CSS_SELECTOR, '[data-e2e="message-input-area"] [contenteditable="true"]'),
     (By.CSS_SELECTOR, '[data-e2e="dm-new-chatbox"] [contenteditable="true"]'),
+    (By.CSS_SELECTOR, 'div.public-DraftEditor-content[contenteditable="true"]'),
+    (By.CSS_SELECTOR, 'div[role="textbox"][contenteditable="true"]'),
     (By.CSS_SELECTOR, 'div[contenteditable="true"]'),
-    (By.CSS_SELECTOR, 'div[role="textbox"]'),
-    (By.CSS_SELECTOR, 'div[class*="public-DraftStyleDefault-block"]'),
     (By.CSS_SELECTOR, 'textarea'),
 ]
 
@@ -105,16 +108,45 @@ def _sleep_interruptible(seconds: float, stop_event=None) -> None:
 
 
 def type_human_like(element, text: str, stop_event=None) -> None:
+    driver = getattr(element, "parent", None)
+    if not isinstance(getattr(driver, "session_id", None), str):
+        driver = None
+
+    if driver is not None:
+        try:
+            driver.execute_script(
+                "arguments[0].scrollIntoView({block: 'center'}); arguments[0].focus();",
+                element,
+            )
+        except Exception:
+            pass
+        try:
+            ActionChains(driver).move_to_element(element).click().perform()
+        except Exception:
+            try:
+                driver.execute_script("arguments[0].click(); arguments[0].focus();", element)
+            except Exception:
+                pass
+
+    use_actions = False
     for ch in text:
         if _is_cancelled(stop_event):
             return
-        element.send_keys(ch)
+        if not use_actions:
+            try:
+                element.send_keys(ch)
+            except ElementNotInteractableException:
+                if driver is None:
+                    raise
+                use_actions = True
+                ActionChains(driver).send_keys(ch).perform()
+        else:
+            ActionChains(driver).send_keys(ch).perform()
         _sleep_interruptible(random.uniform(0.04, 0.12), stop_event)
 
 
 def dismiss_modals(browser) -> None:
     try:
-        from selenium.webdriver.common.action_chains import ActionChains
         ActionChains(browser).send_keys(Keys.ESCAPE).perform()
     except Exception:
         pass
@@ -583,7 +615,13 @@ def send_streak_message(browser, friend: str, message_text: str, stop_event=None
 
         # Final fail-closed recipient check immediately before hitting Enter.
         assert_active_chat_handle(browser, friend)
-        msg_input.send_keys(Keys.RETURN)
+        try:
+            msg_input.send_keys(Keys.RETURN)
+        except ElementNotInteractableException:
+            if isinstance(getattr(browser, "session_id", None), str):
+                ActionChains(browser).send_keys(Keys.RETURN).perform()
+            else:
+                raise
 
         _sleep_interruptible(random.uniform(1.5, 2.5), stop_event)
         check_rate_limits(browser)
